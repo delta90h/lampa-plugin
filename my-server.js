@@ -92,7 +92,25 @@
         Lampa.Controller.toggle('content');
     }
 
-    // Убирает раздачи без ссылки и повторы, первыми ставит те, где больше раздающих
+    // Один сайт бывает в Jackett двумя записями: Kinozal и Kinozal (M), NoNaMe Club и NoNaMe ClubL
+    function trackerOf(item) {
+        return String(item.Tracker || 'Без названия').replace(/\s*\(M\)$/, '').replace(/^NoNaMe ClubL$/, 'NoNaMe Club');
+    }
+
+    // Оставляет одну раздачу из одинаковых по названию и размеру
+    function unique(items) {
+        var seen = {};
+
+        return items.filter(function (item) {
+            var key = item.Title + '|' + item.Size;
+
+            if (seen[key]) return false;
+
+            return (seen[key] = true);
+        });
+    }
+
+    // Убирает раздачи без ссылки и повторы внутри одного сайта, первыми ставит те, где больше раздающих
     function prepare(results) {
         var seen = {};
 
@@ -101,7 +119,7 @@
         }).sort(function (a, b) {
             return (b.Seeders || 0) - (a.Seeders || 0);
         }).filter(function (item) {
-            var key = item.Title + '|' + item.Size;
+            var key = trackerOf(item) + '|' + item.Title + '|' + item.Size;
 
             if (seen[key]) return false;
 
@@ -202,6 +220,10 @@
         return voice ? items.filter(function (item) { return voiceMatches(voice, item.Title); }) : items;
     }
 
+    function byTracker(items, tracker) {
+        return tracker ? items.filter(function (item) { return trackerOf(item) === tracker; }) : items;
+    }
+
     function isSerial(movie) {
         return !!(movie.original_name || movie.number_of_seasons);
     }
@@ -260,22 +282,33 @@
 
     /**
      * Окно со списком раздач.
-     * view — выбранные фильтры: quality (номер в QUALITIES), season (номер), voice (озвучка), all (показать и неподходящие).
+     * view — выбранные фильтры: quality (номер в QUALITIES), season (номер), voice (озвучка), tracker (название), all (показать и неподходящие).
      * focus — имя кнопки фильтра, на которой оставить выделение. Без него выделяется первая раздача.
      */
     function showList(movie, items, view, focus) {
         var suitable = exact(movie, items);
-        var hidden = items.length - suitable.length;
+        var hidden = unique(items).length - unique(suitable).length;
         var base = view.all ? items : suitable;
         var current = -1;
 
-        var found = byVoice(bySeason(byQuality(base, view.quality), view.season), view.voice).sort(function (a, b) {
+        var found = unique(filtered('')).sort(function (a, b) {
             return bySize() ? (b.Size || 0) - (a.Size || 0) : (b.Seeders || 0) - (a.Seeders || 0);
         }).slice(0, MAX_ITEMS);
 
+        // Раздачи с учётом всех фильтров, кроме указанного
+        function filtered(except) {
+            var list = byQuality(base, except === 'quality' ? 0 : view.quality);
+
+            if (except !== 'season') list = bySeason(list, view.season);
+            if (except !== 'voice') list = byVoice(list, view.voice);
+            if (except !== 'tracker') list = byTracker(list, view.tracker);
+
+            return list;
+        }
+
         // Открывает список заново с изменёнными фильтрами
         function change(changes, name) {
-            var next = { quality: view.quality, season: view.season, voice: view.voice, all: view.all };
+            var next = { quality: view.quality, season: view.season, voice: view.voice, tracker: view.tracker, all: view.all };
 
             for (var key in changes) next[key] = changes[key];
 
@@ -316,16 +349,12 @@
             };
         }
 
-        var forQuality = byVoice(bySeason(base, view.season), view.voice);
-        var forSeason = byVoice(byQuality(base, view.quality), view.voice);
-        var forVoice = bySeason(byQuality(base, view.quality), view.season);
-
         var filters = [{
             name: 'Качество',
             value: QUALITIES[view.quality].title,
             onEnter: function () {
                 choose('Качество', 'quality', QUALITIES.map(function (quality, index) {
-                    return { title: quality.title, value: index, count: byQuality(forQuality, index).length };
+                    return { title: quality.title, value: index, count: unique(byQuality(filtered('quality'), index)).length };
                 }).filter(notEmpty('quality')));
             }
         }];
@@ -347,8 +376,8 @@
                 name: 'Сезон',
                 value: view.season ? String(view.season) : 'Все',
                 onEnter: function () {
-                    choose('Сезон', 'season', [{ title: 'Все', value: 0, count: forSeason.length }].concat(numbers.map(function (number) {
-                        return { title: number + ' сезон', value: number, count: bySeason(forSeason, number).length };
+                    choose('Сезон', 'season', [{ title: 'Все', value: 0, count: unique(filtered('season')).length }].concat(numbers.map(function (number) {
+                        return { title: number + ' сезон', value: number, count: unique(bySeason(filtered('season'), number)).length };
                     }).filter(notEmpty('season'))));
                 }
             });
@@ -356,7 +385,7 @@
 
         function voiceOptions(voices, list) {
             return voices.map(function (voice) {
-                return { title: voice.title, value: voice, count: byVoice(list, voice).length };
+                return { title: voice.title, value: voice, count: unique(byVoice(list, voice)).length };
             });
         }
 
@@ -369,10 +398,35 @@
                 name: 'Озвучка',
                 value: view.voice ? view.voice.title : 'Все',
                 onEnter: function () {
+                    var forVoice = filtered('voice');
                     var studios = voiceOptions(STUDIOS, forVoice).sort(function (a, b) { return b.count - a.count; });
 
-                    choose('Озвучка', 'voice', [{ title: 'Все', value: null, count: forVoice.length }]
+                    choose('Озвучка', 'voice', [{ title: 'Все', value: null, count: unique(forVoice).length }]
                         .concat(voiceOptions(VOICE_TYPES, forVoice), studios).filter(notEmpty('voice')));
+                }
+            });
+        }
+
+        var trackers = [];
+
+        base.forEach(function (item) {
+            if (trackers.indexOf(trackerOf(item)) < 0) trackers.push(trackerOf(item));
+        });
+
+        if (trackers.length > 1 || view.tracker) {
+            // Выбранный трекер оставляем в списке, даже если его раздачи скрыты
+            if (view.tracker && trackers.indexOf(view.tracker) < 0) trackers.push(view.tracker);
+
+            filters.push({
+                name: 'Трекер',
+                value: view.tracker || 'Все',
+                onEnter: function () {
+                    var forTracker = filtered('tracker');
+
+                    choose('Трекер', 'tracker', [{ title: 'Все', value: '', count: unique(forTracker).length }]
+                        .concat(trackers.map(function (tracker) {
+                            return { title: tracker, value: tracker, count: unique(byTracker(forTracker, tracker)).length };
+                        }).sort(function (a, b) { return b.count - a.count; })).filter(notEmpty('tracker')));
                 }
             });
         }
@@ -437,6 +491,7 @@
         var buttons = $('.my-server-filters .selector');
         var controller = Lampa.Controller.enabled().controller;
         var close = controller.left;
+        var up = controller.up;
 
         function focusButton(index) {
             Lampa.Controller.collectionFocus(buttons[index], $('.selectbox'));
@@ -450,6 +505,15 @@
 
         controller.right = function () {
             if (current >= 0 && current < buttons.length - 1) focusButton(current + 1);
+        };
+
+        // Из списка «вверх» всегда приводит на первую кнопку, а не на ближайшую к середине
+        controller.up = function () {
+            var fromList = current < 0;
+
+            up();
+
+            if (fromList && current > 0) focusButton(0);
         };
 
         filters.forEach(function (filter, index) {
@@ -504,7 +568,7 @@
 
                 finish();
 
-                if (collected.length) showList(movie, collected, { quality: 0, season: 0, voice: null, all: false });
+                if (collected.length) showList(movie, collected, { quality: 0, season: 0, voice: null, tracker: '', all: false });
                 else {
                     toContent();
                     Lampa.Noty.show('Ничего не найдено');
