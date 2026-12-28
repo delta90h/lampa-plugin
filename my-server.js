@@ -137,15 +137,28 @@
         }, fail);
     }
 
+    // Выбранная сортировка запоминается в Lampa
+    function bySize() {
+        return Lampa.Storage.get('my_server_sort', 'seeders') === 'size';
+    }
+
     function showList(movie, items, quality, all) {
         var filter = QUALITIES[quality];
         var suitable = exact(movie, items);
 
         var found = (all ? items : suitable).filter(function (item) {
             return !filter.test || filter.test.test(item.Title);
+        }).sort(function (a, b) {
+            return bySize() ? (b.Size || 0) - (a.Size || 0) : (b.Seeders || 0) - (a.Seeders || 0);
         }).slice(0, MAX_ITEMS);
 
         var rows = [{ title: 'Качество: ' + filter.title, subtitle: 'Показано раздач: ' + found.length, choose: true }];
+
+        rows.push({
+            title: 'Сортировка: ' + (bySize() ? 'по размеру' : 'по раздающим'),
+            subtitle: 'Нажмите, чтобы сортировать ' + (bySize() ? 'по раздающим' : 'по размеру'),
+            sort: true
+        });
 
         if (items.length > suitable.length) {
             rows.push(all ?
@@ -173,6 +186,10 @@
             onBack: toContent,
             onSelect: function (row) {
                 if (row.choose) chooseQuality(movie, items, quality, all);
+                else if (row.sort) {
+                    Lampa.Storage.set('my_server_sort', bySize() ? 'seeders' : 'size');
+                    showList(movie, items, quality, all);
+                }
                 else if (row.toggle) showList(movie, items, quality, !all);
                 else play(movie, items, quality, all, row.torrent);
             }
