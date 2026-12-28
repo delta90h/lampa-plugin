@@ -64,6 +64,59 @@
         });
     }
 
+    // «Дюна: Часть третья» и «Дюна. Часть Третья» должны совпасть
+    function normalize(text) {
+        return String(text || '').toLowerCase().replace(/ё/g, 'е').replace(/&/g, ' and ').replace(/['’`]/g, '')
+            .replace(/[\s.,:;!?"«»“”„()\[\]{}|\/\\_+*~#–—-]+/g, ' ').trim().replace(/^(the|a|an) /, '');
+    }
+
+    // Что может идти сразу после названия: год, сезон, качество, сборник
+    var AFTER_NAME = /^((19|20)\d\d|s\d+\S*|e\d+\S*|\d+ (сезон|season)|сезон|season|трилогия|дилогия|коллекция|антология|trilogy|collection|\d+[pi]|4k|uhd|hdr|web\S*|bd\S*|blu\S*|hdtv\S*|hdrip|dvd\S*|ts|tsrip|remux)( |$)/;
+
+    function nameMatches(title, names) {
+        // Названия на разных языках разделены «/» или «|», год и описание идут в скобках
+        var head = title.split(/[\[(]/)[0].trim() || title;
+        var parts = [head].concat(head.split(/\s[\/|]\s/), head.split(/[\/|]/)).map(normalize);
+
+        return parts.some(function (part) {
+            return names.some(function (name) {
+                if (part === name) return true;
+
+                return part.indexOf(name + ' ') === 0 && AFTER_NAME.test(part.slice(name.length + 1));
+            });
+        });
+    }
+
+    // Отсеивает одноимённые фильмы других лет. Раздачи без года не трогаем
+    function yearMatches(title, year, serial) {
+        var ranges = title.match(/\b(19|20)\d\d(\s?[-–]\s?(19|20)\d\d)?\b/g);
+
+        if (!year || !ranges) return true;
+
+        return ranges.some(function (range) {
+            var years = range.match(/\d{4}/g);
+            var from = +years[0], to = +(years[1] || years[0]);
+
+            return serial ? to >= year - 1 : year >= from - 1 && year <= to + 1;
+        });
+    }
+
+    // Некоторые трекеры не понимают запрос и отдают просто свежие раздачи, поэтому проверяем сами
+    function exact(movie, items) {
+        var serial = isSerial(movie);
+        var year = parseInt(movie.first_air_date || movie.release_date, 10) || 0;
+
+        var names = [movie.title, movie.name, movie.original_title, movie.original_name].map(normalize).filter(Boolean);
+
+        return items.filter(function (item) {
+            return nameMatches(item.Title || '', names) && yearMatches(item.Title || '', year, serial);
+        });
+    }
+
+    function isSerial(movie) {
+        return !!(movie.original_name || movie.number_of_seasons);
+    }
+
     function search(network, query, serial, success, fail) {
         var server = jackett();
         var id = server.url + '|' + serial + '|' + query;
@@ -84,14 +137,21 @@
         }, fail);
     }
 
-    function showList(movie, items, quality) {
+    function showList(movie, items, quality, all) {
         var filter = QUALITIES[quality];
+        var suitable = exact(movie, items);
 
-        var found = items.filter(function (item) {
+        var found = (all ? items : suitable).filter(function (item) {
             return !filter.test || filter.test.test(item.Title);
         }).slice(0, MAX_ITEMS);
 
         var rows = [{ title: 'Качество: ' + filter.title, subtitle: 'Показано раздач: ' + found.length, choose: true }];
+
+        if (items.length > suitable.length) {
+            rows.push(all ?
+                { title: 'Показать только подходящие', subtitle: 'Раздач: ' + suitable.length, toggle: true } :
+                { title: 'Показать всё найденное', subtitle: 'Скрыто с другим названием или годом: ' + (items.length - suitable.length), toggle: true });
+        }
 
         found.forEach(function (item) {
             rows.push({
@@ -112,28 +172,29 @@
             nomark: true,
             onBack: toContent,
             onSelect: function (row) {
-                if (row.choose) chooseQuality(movie, items, quality);
-                else play(movie, items, quality, row.torrent);
+                if (row.choose) chooseQuality(movie, items, quality, all);
+                else if (row.toggle) showList(movie, items, quality, !all);
+                else play(movie, items, quality, all, row.torrent);
             }
         });
     }
 
-    function chooseQuality(movie, items, quality) {
+    function chooseQuality(movie, items, quality, all) {
         Lampa.Select.show({
             title: 'Качество',
             items: QUALITIES.map(function (q, index) {
                 return { title: q.title, index: index, selected: index === quality };
             }),
             onBack: function () {
-                showList(movie, items, quality);
+                showList(movie, items, quality, all);
             },
             onSelect: function (row) {
-                showList(movie, items, row.index);
+                showList(movie, items, row.index, all);
             }
         });
     }
 
-    function play(movie, items, quality, item) {
+    function play(movie, items, quality, all, item) {
         // Возвращаем управление странице: на Android раздачу может открыть отдельное приложение
         toContent();
 
@@ -145,18 +206,19 @@
         }, movie);
 
         Lampa.Torrent.back(function () {
-            showList(movie, items, quality);
+            showList(movie, items, quality, all);
         });
     }
 
     function open(movie) {
         if (!jackett().url) return Lampa.Noty.show('Укажите адрес и ключ Jackett: Настройки → Парсер');
 
-        var serial = !!(movie.original_name || movie.number_of_seasons);
+        var serial = isSerial(movie);
         var year = serial ? '' : String(movie.release_date || '').slice(0, 4);
         var network = new Lampa.Reguest();
         var cancelled = false;
         var queries = [];
+        var collected = [];
 
         [movie.title || movie.name, movie.original_title || movie.original_name].forEach(function (name) {
             var query = name ? (name + ' ' + year).trim() : '';
@@ -168,15 +230,18 @@
             Lampa.Loading.stop();
         }
 
-        // Второе название пробуем, только если по первому пусто: трекеры не любят частые запросы
+        // Второе название пробуем, только если по первому нет подходящих: трекеры не любят частые запросы
         function next() {
             search(network, queries.shift(), serial, function (items) {
                 if (cancelled) return;
-                if (!items.length && queries.length) return next();
+
+                collected = prepare(collected.concat(items));
+
+                if (!exact(movie, collected).length && queries.length) return next();
 
                 finish();
 
-                if (items.length) showList(movie, items, 0);
+                if (collected.length) showList(movie, collected, 0);
                 else {
                     toContent();
                     Lampa.Noty.show('Ничего не найдено');
