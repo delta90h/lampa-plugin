@@ -142,9 +142,37 @@
         return Lampa.Storage.get('my_server_sort', 'seeders') === 'size';
     }
 
-    function showList(movie, items, quality, all) {
+    function removeFilters() {
+        $('.my-server-filters').remove();
+    }
+
+    // Кнопки фильтров в шапке окна, одна рядом с другой: [{name, value, onEnter}]
+    function drawFilters(filters, onFocus) {
+        var line = $('<div class="my-server-filters"></div>');
+
+        filters.forEach(function (filter, index) {
+            var button = $('<div class="simple-button simple-button--filter selector"><span></span><div></div></div>');
+
+            button.find('span').text(filter.name);
+            button.find('div').text(filter.value);
+
+            button.on('hover:focus hover:hover', function () {
+                onFocus(index);
+            }).on('hover:enter', filter.onEnter);
+
+            line.append(button);
+        });
+
+        removeFilters();
+        $('.selectbox .selectbox__head').append(line);
+    }
+
+    // focus — номер кнопки фильтра, на которой оставить выделение. Без него выделяется первая раздача
+    function showList(movie, items, quality, all, focus) {
         var filter = QUALITIES[quality];
         var suitable = exact(movie, items);
+        var hidden = items.length - suitable.length;
+        var current = -1;
 
         var found = (all ? items : suitable).filter(function (item) {
             return !filter.test || filter.test.test(item.Title);
@@ -152,61 +180,109 @@
             return bySize() ? (b.Size || 0) - (a.Size || 0) : (b.Seeders || 0) - (a.Seeders || 0);
         }).slice(0, MAX_ITEMS);
 
-        var rows = [{ title: 'Качество: ' + filter.title, subtitle: 'Показано раздач: ' + found.length, choose: true }];
-
-        rows.push({
-            title: 'Сортировка: ' + (bySize() ? 'по размеру' : 'по раздающим'),
-            subtitle: 'Нажмите, чтобы сортировать ' + (bySize() ? 'по раздающим' : 'по размеру'),
-            sort: true
-        });
-
-        if (items.length > suitable.length) {
-            rows.push(all ?
-                { title: 'Показать только подходящие', subtitle: 'Раздач: ' + suitable.length, toggle: true } :
-                { title: 'Показать всё найденное', subtitle: 'Скрыто с другим названием или годом: ' + (items.length - suitable.length), toggle: true });
+        function reopen(nextQuality, nextAll, button) {
+            Lampa.Select.hide();
+            showList(movie, items, nextQuality, nextAll, button);
         }
 
-        found.forEach(function (item) {
-            rows.push({
+        var filters = [{
+            name: 'Качество',
+            value: filter.title,
+            onEnter: function () {
+                Lampa.Select.hide();
+                chooseQuality(movie, items, quality, all);
+            }
+        }, {
+            name: 'Сортировка',
+            value: bySize() ? 'размер' : 'раздающие',
+            onEnter: function () {
+                Lampa.Storage.set('my_server_sort', bySize() ? 'seeders' : 'size');
+                reopen(quality, all, 1);
+            }
+        }];
+
+        if (hidden) {
+            filters.push({
+                name: 'Показаны',
+                value: all ? 'все' : 'подходящие, скрыто ' + hidden,
+                onEnter: function () {
+                    reopen(quality, !all, 2);
+                }
+            });
+        }
+
+        var rows = found.map(function (item, index) {
+            return {
                 title: escapeHtml(item.Title),
                 subtitle: escapeHtml([
                     Lampa.Utils.bytesToSize(item.Size || 0),
                     'раздают: ' + (item.Seeders || 0),
                     item.Tracker
                 ].join(' • ')),
+                selected: index === 0,
                 torrent: item
-            });
+            };
         });
+
+        if (!rows.length) rows.push({ title: 'Подходящих раздач нет', separator: true });
 
         Lampa.Select.show({
             title: 'Мой сервер',
             items: rows,
             fullsize: true,
             nomark: true,
-            onBack: toContent,
+            onFullDraw: function () {
+                drawFilters(filters, function (index) {
+                    current = index;
+                });
+            },
+            onFocus: function () {
+                current = -1;
+            },
+            onBack: function () {
+                removeFilters();
+                toContent();
+            },
             onSelect: function (row) {
-                if (row.choose) chooseQuality(movie, items, quality, all);
-                else if (row.sort) {
-                    Lampa.Storage.set('my_server_sort', bySize() ? 'seeders' : 'size');
-                    showList(movie, items, quality, all);
-                }
-                else if (row.toggle) showList(movie, items, quality, !all);
-                else play(movie, items, quality, all, row.torrent);
+                removeFilters();
+                play(movie, items, quality, all, row.torrent);
             }
         });
+
+        var buttons = $('.my-server-filters .selector');
+        var controller = Lampa.Controller.enabled().controller;
+        var close = controller.left;
+
+        function focusButton(index) {
+            Lampa.Controller.collectionFocus(buttons[index], $('.selectbox'));
+        }
+
+        // В обычном списке Lampa «влево» закрывает окно, а здесь стрелки ещё и ходят по кнопкам
+        controller.left = function () {
+            if (current > 0) focusButton(current - 1);
+            else close();
+        };
+
+        controller.right = function () {
+            if (current >= 0 && current < buttons.length - 1) focusButton(current + 1);
+        };
+
+        if (typeof focus === 'number' && buttons[focus]) focusButton(focus);
     }
 
     function chooseQuality(movie, items, quality, all) {
+        removeFilters();
+
         Lampa.Select.show({
             title: 'Качество',
             items: QUALITIES.map(function (q, index) {
                 return { title: q.title, index: index, selected: index === quality };
             }),
             onBack: function () {
-                showList(movie, items, quality, all);
+                showList(movie, items, quality, all, 0);
             },
             onSelect: function (row) {
-                showList(movie, items, row.index, all);
+                showList(movie, items, row.index, all, 0);
             }
         });
     }
@@ -301,6 +377,13 @@
     }
 
     function start() {
+        $('head').append('<style>.my-server-filters{display:flex;flex-wrap:wrap;margin:1.2em -.6em .4em 0}' +
+            '.my-server-filters .simple-button{margin:0 .6em .6em 0}' +
+            '@media (max-width:480px){.my-server-filters{font-size:.88em}}</style>');
+
+        // Окно выбора в Lampa общее: убираем свои кнопки, когда оно закрывается
+        if (Lampa.Select.listener) Lampa.Select.listener.follow('hide', removeFilters);
+
         Lampa.Listener.follow('full', addButton);
     }
 
