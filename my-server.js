@@ -21,6 +21,51 @@
         { title: '720p', test: /720p/i }
     ];
 
+    // Буквы D, P, P2, L, A после «|» — так озвучку обозначают RuTor и MegaPeer
+    var VOICE_TYPES = [
+        { title: 'Дубляж', test: /\bdub\b|дубляж|дублирован/i, letters: /^d\d?$/ },
+        { title: 'Многоголосая', test: /\bmvo\b|многоголос/i, letters: /^(p|l)$/ },
+        { title: 'Двухголосая', test: /\bdvo\b|двухголос/i, letters: /^(p2|l2)$/ },
+        { title: 'Авторская', test: /\bavo\b|авторск|одноголос/i, letters: /^(a|p1|l1)$/ },
+        { title: 'Оригинал', test: /\borig(inal)?\b|оригинал/i }
+    ];
+
+    var STUDIOS = [
+        { title: 'Red Head Sound', test: /red ?head ?sound|\brhs\b/i },
+        { title: 'HDrezka Studio', test: /hd ?rezka/i },
+        { title: 'LostFilm', test: /lost ?film/i },
+        { title: 'NewStudio', test: /new ?studio/i },
+        { title: 'NewComers', test: /new ?comers/i },
+        { title: 'Jaskier', test: /jaskier/i },
+        { title: 'TVShows', test: /tv ?shows/i },
+        { title: 'Кубик в кубе', test: /кубик|\bkubik/i },
+        { title: 'ViruseProject', test: /viruse ?project/i },
+        { title: 'Dragon Money Studio', test: /dragon (money|studio)/i },
+        { title: 'LE-Production', test: /\ble[- ]production/i },
+        { title: 'WStudio', test: /\bw ?studio/i },
+        { title: 'RuDub', test: /\brudub/i },
+        { title: 'Pazl Voice', test: /pa[zs]l ?voice/i },
+        { title: 'AlexFilm', test: /alex ?film/i },
+        { title: 'BaibaKo', test: /baibako/i },
+        { title: 'ColdFilm', test: /cold ?film/i },
+        { title: 'IdeaFilm', test: /idea ?film/i },
+        { title: 'Ozz', test: /\bozz\b/i },
+        { title: 'MovieDalen', test: /movie ?dalen/i },
+        { title: 'Paragraph Media', test: /paragraph ?media/i },
+        { title: 'FOX', test: /\bfox\b/i },
+        { title: 'Кураж-Бамбей', test: /кураж|kurazh/i },
+        { title: 'Амедиа', test: /амедиа|\bamedia\b/i },
+        { title: 'Пифагор', test: /пифагор/i },
+        { title: 'Невафильм', test: /невафильм/i },
+        { title: 'Синема УС', test: /синема ?ус/i },
+        { title: 'Гоблин', test: /гоблин|пучков/i },
+        { title: 'Гаврилов', test: /гаврилов/i },
+        { title: 'Живов', test: /живов/i },
+        { title: 'Володарский', test: /володарск/i },
+        { title: 'Михалёв', test: /михал[её]в/i },
+        { title: 'Сербин', test: /сербин/i }
+    ];
+
     var ICON = '<svg width="24" height="24" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">' +
         '<rect x="3" y="4" width="18" height="7" rx="2" stroke="currentColor" stroke-width="2"/>' +
         '<rect x="3" y="13" width="18" height="7" rx="2" stroke="currentColor" stroke-width="2"/>' +
@@ -101,6 +146,12 @@
         });
     }
 
+    // Музыка, игры и книги с тем же названием. Если указан видеоформат, раздачу не трогаем
+    function notVideo(title) {
+        return /\b(ost|soundtrack|flac|mp3|repack|fb2|epub|pdf)\b|саундтрек|аудиокниг/i.test(title) &&
+            !/rip|web|remux|hdtv|dvd|blu-?ray|\d{3,4}[pi]\b|hevc|avc|[hx]\.?26[45]/i.test(title);
+    }
+
     // Некоторые трекеры не понимают запрос и отдают просто свежие раздачи, поэтому проверяем сами
     function exact(movie, items) {
         var serial = isSerial(movie);
@@ -109,8 +160,46 @@
         var names = [movie.title, movie.name, movie.original_title, movie.original_name].map(normalize).filter(Boolean);
 
         return items.filter(function (item) {
-            return nameMatches(item.Title || '', names) && yearMatches(item.Title || '', year, serial);
+            return !notVideo(item.Title || '') && nameMatches(item.Title || '', names) && yearMatches(item.Title || '', year, serial);
         });
+    }
+
+    function voiceMatches(voice, title) {
+        if (voice.test.test(title)) return true;
+
+        return !!voice.letters && title.split('|').slice(1).some(function (part) {
+            return part.split(',').some(function (word) {
+                return voice.letters.test(word.trim().toLowerCase());
+            });
+        });
+    }
+
+    // Номера сезонов из названия: S2E1-8, S01-03, [S1-2], «2 сезон», «Сезон: 1-3». Если номера нет — пусто
+    function seasonsOf(title) {
+        var found = title.match(/(?:^|[^a-zа-яё\d])s(\d{1,2})(?!\d)(?:\s?[-–]\s?s?(\d{1,2})(?!\d))?/i) ||
+            title.match(/(\d{1,2})(?:\s?[-–]\s?(\d{1,2}))?(?:-?й)? ?сезон/i) ||
+            title.match(/(?:сезоны?|seasons?)[ :№]*(\d{1,2})(?!\d)(?:\s?[-–]\s?(\d{1,2})(?!\d))?/i);
+        var list = [];
+
+        if (found) {
+            for (var n = +found[1]; n <= Math.max(+found[1], +(found[2] || 0)); n++) list.push(n);
+        }
+
+        return list;
+    }
+
+    function byQuality(items, quality) {
+        var test = QUALITIES[quality].test;
+
+        return test ? items.filter(function (item) { return test.test(item.Title); }) : items;
+    }
+
+    function bySeason(items, season) {
+        return season ? items.filter(function (item) { return seasonsOf(item.Title).indexOf(season) >= 0; }) : items;
+    }
+
+    function byVoice(items, voice) {
+        return voice ? items.filter(function (item) { return voiceMatches(voice, item.Title); }) : items;
     }
 
     function isSerial(movie) {
@@ -126,7 +215,9 @@
         network.timeout(SEARCH_TIMEOUT);
 
         network.native(server.url + '/api/v2.0/indexers/all/results?apikey=' + encodeURIComponent(server.key) +
-            '&Query=' + encodeURIComponent(query) + '&Category%5B%5D=' + (serial ? 5000 : 2000), function (json) {
+            '&Query=' + encodeURIComponent(query) + 
+            // 8000 («прочее») нужно для RuTor, MegaPeer и torrent.by: раздел «фильмы» или «сериалы» они не указывают
+            '&Category%5B%5D=' + (serial ? 5000 : 2000) + '&Category%5B%5D=8000', function (json) {
             if (!json || !json.Results) return fail();
 
             var items = prepare(json.Results);
@@ -167,46 +258,140 @@
         $('.selectbox .selectbox__head').append(line);
     }
 
-    // focus — номер кнопки фильтра, на которой оставить выделение. Без него выделяется первая раздача
-    function showList(movie, items, quality, all, focus) {
-        var filter = QUALITIES[quality];
+    /**
+     * Окно со списком раздач.
+     * view — выбранные фильтры: quality (номер в QUALITIES), season (номер), voice (озвучка), all (показать и неподходящие).
+     * focus — имя кнопки фильтра, на которой оставить выделение. Без него выделяется первая раздача.
+     */
+    function showList(movie, items, view, focus) {
         var suitable = exact(movie, items);
         var hidden = items.length - suitable.length;
+        var base = view.all ? items : suitable;
         var current = -1;
 
-        var found = (all ? items : suitable).filter(function (item) {
-            return !filter.test || filter.test.test(item.Title);
-        }).sort(function (a, b) {
+        var found = byVoice(bySeason(byQuality(base, view.quality), view.season), view.voice).sort(function (a, b) {
             return bySize() ? (b.Size || 0) - (a.Size || 0) : (b.Seeders || 0) - (a.Seeders || 0);
         }).slice(0, MAX_ITEMS);
 
-        function reopen(nextQuality, nextAll, button) {
+        // Открывает список заново с изменёнными фильтрами
+        function change(changes, name) {
+            var next = { quality: view.quality, season: view.season, voice: view.voice, all: view.all };
+
+            for (var key in changes) next[key] = changes[key];
+
             Lampa.Select.hide();
-            showList(movie, items, nextQuality, nextAll, button);
+            showList(movie, items, next, name);
         }
+
+        // Окно с вариантами фильтра: [{title, count, value}]
+        function choose(name, key, options) {
+            Lampa.Select.hide();
+
+            Lampa.Select.show({
+                title: name,
+                items: options.map(function (option) {
+                    return {
+                        title: option.title,
+                        subtitle: 'Раздач: ' + option.count,
+                        value: option.value,
+                        selected: option.value === view[key]
+                    };
+                }),
+                onBack: function () {
+                    showList(movie, items, view, name);
+                },
+                onSelect: function (row) {
+                    var changes = {};
+
+                    changes[key] = row.value;
+                    change(changes, name);
+                }
+            });
+        }
+
+        // Варианты считаем с учётом остальных фильтров. Пустые не показываем, кроме уже выбранного
+        function notEmpty(key) {
+            return function (option) {
+                return option.count || option.value === view[key];
+            };
+        }
+
+        var forQuality = byVoice(bySeason(base, view.season), view.voice);
+        var forSeason = byVoice(byQuality(base, view.quality), view.voice);
+        var forVoice = bySeason(byQuality(base, view.quality), view.season);
 
         var filters = [{
             name: 'Качество',
-            value: filter.title,
+            value: QUALITIES[view.quality].title,
             onEnter: function () {
-                Lampa.Select.hide();
-                chooseQuality(movie, items, quality, all);
+                choose('Качество', 'quality', QUALITIES.map(function (quality, index) {
+                    return { title: quality.title, value: index, count: byQuality(forQuality, index).length };
+                }).filter(notEmpty('quality')));
             }
-        }, {
+        }];
+
+        var numbers = [];
+
+        if (isSerial(movie)) {
+            base.forEach(function (item) {
+                seasonsOf(item.Title).forEach(function (number) {
+                    if (numbers.indexOf(number) < 0) numbers.push(number);
+                });
+            });
+
+            numbers.sort(function (a, b) { return a - b; });
+        }
+
+        if (numbers.length > 1 || view.season) {
+            filters.push({
+                name: 'Сезон',
+                value: view.season ? String(view.season) : 'Все',
+                onEnter: function () {
+                    choose('Сезон', 'season', [{ title: 'Все', value: 0, count: forSeason.length }].concat(numbers.map(function (number) {
+                        return { title: number + ' сезон', value: number, count: bySeason(forSeason, number).length };
+                    }).filter(notEmpty('season'))));
+                }
+            });
+        }
+
+        function voiceOptions(voices, list) {
+            return voices.map(function (voice) {
+                return { title: voice.title, value: voice, count: byVoice(list, voice).length };
+            });
+        }
+
+        var hasVoices = VOICE_TYPES.concat(STUDIOS).some(function (voice) {
+            return byVoice(base, voice).length;
+        });
+
+        if (hasVoices || view.voice) {
+            filters.push({
+                name: 'Озвучка',
+                value: view.voice ? view.voice.title : 'Все',
+                onEnter: function () {
+                    var studios = voiceOptions(STUDIOS, forVoice).sort(function (a, b) { return b.count - a.count; });
+
+                    choose('Озвучка', 'voice', [{ title: 'Все', value: null, count: forVoice.length }]
+                        .concat(voiceOptions(VOICE_TYPES, forVoice), studios).filter(notEmpty('voice')));
+                }
+            });
+        }
+
+        filters.push({
             name: 'Сортировка',
             value: bySize() ? 'размер' : 'раздающие',
             onEnter: function () {
                 Lampa.Storage.set('my_server_sort', bySize() ? 'seeders' : 'size');
-                reopen(quality, all, 1);
+                change({}, 'Сортировка');
             }
-        }];
+        });
 
         if (hidden) {
             filters.push({
                 name: 'Показаны',
-                value: all ? 'все' : 'подходящие, скрыто ' + hidden,
+                value: view.all ? 'все' : 'подходящие, скрыто ' + hidden,
                 onEnter: function () {
-                    reopen(quality, !all, 2);
+                    change({ all: !view.all }, 'Показаны');
                 }
             });
         }
@@ -245,7 +430,7 @@
             },
             onSelect: function (row) {
                 removeFilters();
-                play(movie, items, quality, all, row.torrent);
+                play(movie, items, view, row.torrent);
             }
         });
 
@@ -267,27 +452,12 @@
             if (current >= 0 && current < buttons.length - 1) focusButton(current + 1);
         };
 
-        if (typeof focus === 'number' && buttons[focus]) focusButton(focus);
-    }
-
-    function chooseQuality(movie, items, quality, all) {
-        removeFilters();
-
-        Lampa.Select.show({
-            title: 'Качество',
-            items: QUALITIES.map(function (q, index) {
-                return { title: q.title, index: index, selected: index === quality };
-            }),
-            onBack: function () {
-                showList(movie, items, quality, all, 0);
-            },
-            onSelect: function (row) {
-                showList(movie, items, row.index, all, 0);
-            }
+        filters.forEach(function (filter, index) {
+            if (filter.name === focus) focusButton(index);
         });
     }
 
-    function play(movie, items, quality, all, item) {
+    function play(movie, items, view, item) {
         // Возвращаем управление странице: на Android раздачу может открыть отдельное приложение
         toContent();
 
@@ -299,7 +469,7 @@
         }, movie);
 
         Lampa.Torrent.back(function () {
-            showList(movie, items, quality, all);
+            showList(movie, items, view);
         });
     }
 
@@ -334,7 +504,7 @@
 
                 finish();
 
-                if (collected.length) showList(movie, collected, 0);
+                if (collected.length) showList(movie, collected, { quality: 0, season: 0, voice: null, all: false });
                 else {
                     toContent();
                     Lampa.Noty.show('Ничего не найдено');
