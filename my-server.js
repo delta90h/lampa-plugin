@@ -607,7 +607,11 @@
             open(e.data.movie);
         });
 
-        page.find('.view--torrent').after(button);
+        // Первым в списке «Смотреть»; в старой Lampa общего списка нет, там ставим перед торрентами
+        var list = page.find('.buttons--container');
+
+        if (list.length) list.prepend(button);
+        else page.find('.view--torrent').before(button);
     }
 
     function start() {
